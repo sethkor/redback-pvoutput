@@ -6,7 +6,7 @@ name: Release
 # - or push a tag such as v0.2.0 on a commit on main.
 # The checks run again, then a release is made with generated notes, the script, the example env file, their
 # SHA-256 checksums and a signed build provenance attestation, both in GitHub's attestation store
-# (gh attestation verify redback-pvoutput.sh -R sethkor/redback-pvoutput) and attached to the release as its
+# (README, Setup: verified pinned to this workflow and main) and attached to the release as its
 # Sigstore bundle, redback-pvoutput.sh.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for that file).
 on:
   push:
