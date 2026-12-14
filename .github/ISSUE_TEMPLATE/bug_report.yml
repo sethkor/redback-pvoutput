@@ -1,0 +1,38 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Remove every credential** (Redback client ID and secret, PVOutput API key,
+        bearer tokens) from anything you paste. Security problems go through
+        [a private report](https://github.com/sethkor/redback-pvoutput/security/advisories/new), not an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The script's output or error, credentials removed.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or commit you're running.
+      placeholder: v0.0.2
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and bash version
+      placeholder: Ubuntu 24.04, bash 5.2
+    validations:
+      required: true
