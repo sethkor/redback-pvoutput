@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest something new
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like it to do?
+      description: The problem it solves for you, and how you'd like it to work.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Redback or PVOutput API details, examples, alternatives you've tried.
