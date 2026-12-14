@@ -69,8 +69,8 @@ the line to keep a log. Nothing is printed when it works, or when there's no gen
 On macOS cron's `PATH` won't find Homebrew's tools; [crontab.sh](crontab.sh) is the wrapper I use there: it sets
 `PATH`, reads `~/.redback-pvoutput.env` and runs the script (`*/5 * * * * /path/to/crontab.sh`).
 
-## Consider this Beta
-I'm still fixing a few things and getting used to the apis. Only PV generation is uploaded for now.
+## What it uploads
+PV generation (power, in watts) only. Consumption isn't uploaded yet.
 
 ## AI assistance
 AI tools have helped write this repo, the script and its tests included. Every change is reviewed and tested
