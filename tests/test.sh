@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs redback-pvoutput.sh against a stub curl: no network and no real credentials.
-# Usage: tests/test.sh (needs bash, jq, bc, base64, and GNU date, as gdate on macOS)
+# Usage: tests/test.sh (needs bash, jq, base64, and GNU date, as gdate on macOS)
+# TEST_BASH: the bash that runs the script (default: the first on PATH)
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,15 +13,37 @@ fails=0
 mkdir "$work/bin"
 cat >"$work/bin/curl" <<'STUB'
 #!/bin/bash
-# Stub curl: saves each call's arguments, one per line, and answers by URL.
-n=$(find "$STUB_LOG" -name 'call-*' | wc -l | tr -d ' ')
-printf '%s\n' "$@" >"$STUB_LOG/call-$n"
+# Stub curl. Saves each call's arguments, one per line, to call-N.args, and the headers it was given as
+# config on stdin (--config -) to call-N.headers, unescaped; then answers by URL, as --write-out '\n%{http_code}'
+# would: the body, a line break, the status.
+n=$(find "$STUB_LOG" -name 'call-*.args' | wc -l | tr -d ' ')
+printf '%s\n' "$@" >"$STUB_LOG/call-$n.args"
+# The answer below is what curl prints with this --write-out, and only with it
+if [[ $'\n'"$(printf '%s\n' "$@")"$'\n' != *$'\n--write-out\n\\n%{http_code}\n'* ]]; then
+  echo "stub curl: no --write-out '\\n%{http_code}'" >&2
+  exit 2
+fi
+: >"$STUB_LOG/call-$n.headers"
+if [[ " $* " == *' --config - '* ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^header\ =\ \"(.*)\"$ ]]; then
+      v=${BASH_REMATCH[1]}; v=${v//\\\"/\"}; v=${v//\\\\/\\}
+      printf '%s\n' "$v" >>"$STUB_LOG/call-$n.headers"
+    fi
+  done
+fi
+answer() { # answer <name>: the STUB_<name>_* answer, or curl failing with STUB_<name>_EXIT
+  local exit_var="STUB_$1_EXIT" body_var="STUB_$1_BODY" code_var="STUB_$1_CODE"
+  if [[ -n ${!exit_var:-} ]]; then printf '\n000'; exit "${!exit_var}"; fi
+  printf '%s\n%s' "${!body_var}" "${!code_var:-200}"
+  exit 0
+}
 for arg in "$@"; do
   case $arg in
-    */Auth/token) echo '{"access_token":"stub-token"}'; exit 0 ;;
-    */EnergyData\?*) echo '{"Data":["site-1"]}'; exit 0 ;;
-    */EnergyData/site-1/Dynamic) echo "$STUB_DYNAMIC"; exit 0 ;;
-    *pvoutput.org*) printf '%s%s' "$STUB_PV_BODY" "$STUB_PV_CODE"; exit 0 ;;
+    */Auth/token) answer TOKEN ;;
+    */EnergyData\?*) answer SITES ;;
+    */EnergyData/*/Dynamic) answer DYNAMIC ;;
+    *pvoutput.org*) answer PV ;;
   esac
 done
 echo "stub curl: unexpected call: $*" >&2
@@ -28,37 +51,47 @@ exit 1
 STUB
 chmod +x "$work/bin/curl"
 
-dynamic() { # dynamic <kW>: a Dynamic response at 2026-12-14 01:00 UTC
-  printf '{"Data":{"TimestampUtc":"2026-12-14T01:00:00Z","PvPowerInstantaneouskW":%s}}' "$1"
+dynamic() { # dynamic <kW> [UTC time]: a Dynamic response, at 2026-12-14 01:00 UTC unless given
+  printf '{"Data":{"TimestampUtc":"%s","PvPowerInstantaneouskW":%s}}' "${2:-2026-12-14T01:00:00Z}" "$1"
 }
 
-# run <name> [VAR=value]...: runs the script with defaults overridden; sets $log and $out
+# run <name> [VAR=value]...: runs the script with defaults overridden; sets $log, $out and $status
 run() {
   local name=$1; shift
   log="$work/$name"
   mkdir "$log"
+  status=0
   out=$(env PATH="$work/bin:$PATH" TZ=UTC STUB_LOG="$log" \
-    RB_CLIENT_ID=client RB_CLIENT_SECRET=secret \
-    PVOUTPUT_API_KEY=pv-key PVOUTPUT_SYSTEM_ID=12345 \
-    STUB_DYNAMIC="$(dynamic 1.5)" STUB_PV_BODY='OK 200: Added Status' STUB_PV_CODE=200 \
-    "$@" bash "$script" 2>&1)
+    RB_CLIENT_ID=stub-client-id RB_CLIENT_SECRET=stub-client-secret \
+    PVOUTPUT_API_KEY=pv-key PVOUTPUT_SYSTEM_ID=12345 RB_SITE_ID= \
+    STUB_TOKEN_BODY='{"access_token":"stub-token"}' STUB_SITES_BODY='{"Data":["site-1"]}' \
+    STUB_DYNAMIC_BODY="$(dynamic 1.5)" STUB_PV_BODY='OK 200: Added Status' STUB_PV_CODE=200 \
+    "$@" "${TEST_BASH:-bash}" "$script" 2>&1) || status=$?
 }
 
-call_to() { grep -l -e "$1" "$log"/call-* 2>/dev/null | head -n 1; }
+# call_to <pattern>: the first call whose arguments match; call_headers <call>: its headers file
+call_to() { grep -l -e "$1" "$log"/call-*.args 2>/dev/null | head -n 1; }
+call_headers() { [[ -n $1 ]] && echo "${1%.args}.headers"; }
+calls() { find "$log" -name 'call-*.args' | wc -l | tr -d ' '; }
 
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-expect_arg() { # expect_arg <test> <call file> <exact argument>
-  if [[ -n $2 ]] && grep -qxF -e "$3" "$2"; then pass "$1"; else fail "$1: no argument '$3'"; fi
+expect_line() { # expect_line <test> <file> <exact line>
+  if [[ -n $2 ]] && grep -qxF -e "$3" "$2"; then pass "$1"; else fail "$1: no line '$3'"; fi
+}
+expect_out() { # expect_out <test> <exit status> <text in the output>
+  if [[ $status == "$2" && $out == *"$3"* ]]; then pass "$1"; else fail "$1: exit $status, printed '$out'"; fi
+}
+expect_no_upload() { # expect_no_upload <test>
+  if [[ -z $(call_to 'pvoutput.org') ]]; then pass "$1: nothing uploaded"; else fail "$1: uploaded"; fi
 }
 
 # 1. Long credentials (issue #6): GNU base64 wraps at 76 characters, which split the header
 long_id=$(printf 'i%.0s' {1..60})
 long_secret=$(printf 's%.0s' {1..60})
 run long-credentials RB_CLIENT_ID="$long_id" RB_CLIENT_SECRET="$long_secret"
-auth=$(call_to 'Auth/token')
-basic=$(grep '^Authorization: Basic ' "$auth" | head -n 1)
+basic=$(grep '^Authorization: Basic ' "$(call_headers "$(call_to 'Auth/token')")" | head -n 1)
 basic=${basic#Authorization: Basic }
 if [[ $(printf '%s' "$basic" | base64 -d 2>/dev/null) == "$long_id:$long_secret" ]]; then
   pass 'long credentials: the Basic auth header is one line and decodes to id:secret'
@@ -66,32 +99,121 @@ else
   fail "long credentials: the Basic auth header was '$basic'"
 fi
 
-# 2. Generation above zero is uploaded with the site's local date, time and power in watts
+# 2. Generation above zero is uploaded with the local date, time and power in watts
 run upload
 pv=$(call_to 'pvoutput.org')
-expect_arg 'upload: date' "$pv" 'd=20261214'
-expect_arg 'upload: time' "$pv" 't=01:00'
-expect_arg 'upload: power in watts' "$pv" 'v2=1500'
-expect_arg 'upload: API key header' "$pv" 'X-Pvoutput-Apikey: pv-key'
-expect_arg 'upload: system ID header' "$pv" 'X-Pvoutput-SystemId: 12345'
-expect_arg 'upload: bearer token used for the site' "$(call_to 'Dynamic')" 'Authorization: Bearer stub-token'
-if [[ -z $out ]]; then pass 'upload: a 200 prints nothing'; else fail "upload: printed '$out'"; fi
+expect_line 'upload: date' "$pv" 'd=20261214'
+expect_line 'upload: time' "$pv" 't=01:00'
+expect_line 'upload: power in watts' "$pv" 'v2=1500'
+expect_line 'upload: API key header' "$(call_headers "$pv")" 'X-Pvoutput-Apikey: pv-key'
+expect_line 'upload: system ID header' "$(call_headers "$pv")" 'X-Pvoutput-SystemId: 12345'
+expect_line 'upload: bearer token used for the site' "$(call_headers "$(call_to 'site-1/Dynamic')")" \
+  'Authorization: Bearer stub-token'
+if [[ $status == 0 && -z $out ]]; then pass 'upload: a 200 prints nothing'
+else fail "upload: exit $status, printed '$out'"; fi
 
-# 3. A quote in a credential stays data (the upload used to be built as a string and eval'd)
-run quoted-key PVOUTPUT_API_KEY="pv'key\"x"
-expect_arg 'quoted key: sent unchanged' "$(call_to 'pvoutput.org')" "X-Pvoutput-Apikey: pv'key\"x"
+# 3. No credential or token is on curl's command line, where ps shows it
+basic=$(printf 'stub-client-id:stub-client-secret' | base64 | tr -d '\n')
+leaks=$(grep -l -F -e stub-client -e pv-key -e stub-token -e "$basic" \
+  "$log"/call-*.args)
+if (($(calls) >= 3)) && [[ -z $leaks ]]; then pass 'no credentials in curl arguments'; else fail "credentials in $leaks"; fi
 
-# 4. No generation, nothing uploaded
-run zero-power STUB_DYNAMIC="$(dynamic 0)"
-if [[ -z $(call_to 'pvoutput.org') ]]; then pass 'zero power: no upload'; else fail 'zero power: uploaded'; fi
+# 4. Every call has timeouts, so a hung API can't pile up runs
+timed=$(grep -l -x -e '--max-time' "$log"/call-*.args | wc -l | tr -d ' ')
+if (($(calls) >= 3)) && [[ $timed == "$(calls)" ]]; then pass "timeouts on all $timed calls"; else fail "timeouts on $timed of $(calls) calls"; fi
 
-# 5. PVOutput refusing the upload is reported
+# 5. A quote or backslash in a credential stays data
+run quoted-key PVOUTPUT_API_KEY="pv'key\"x\\y"
+expect_line 'quoted key: sent unchanged' "$(call_headers "$(call_to 'pvoutput.org')")" \
+  "X-Pvoutput-Apikey: pv'key\"x\\y"
+
+# 6. Power is rounded to whole watts (0.3 kW * 1000 is 300.00000000000006 in floating point)
+run rounding STUB_DYNAMIC_BODY="$(dynamic 0.3)"
+expect_line 'rounding: 0.3 kW' "$(call_to 'pvoutput.org')" 'v2=300'
+run rounding-2 STUB_DYNAMIC_BODY="$(dynamic 2.7184)"
+expect_line 'rounding: 2.7184 kW' "$(call_to 'pvoutput.org')" 'v2=2718'
+
+# 7. No generation, nothing uploaded, no error
+run zero-power STUB_DYNAMIC_BODY="$(dynamic 0)"
+expect_no_upload 'zero power'
+expect_out 'zero power: exits 0' 0 ''
+
+# 8. PVOutput refusing the upload is reported, body and status apart, and the exit status is 1
 run refused STUB_PV_BODY='Bad request 400: Invalid API Key' STUB_PV_CODE=401
-if [[ $out == *'PVOutput Response: Bad request 400: Invalid API Key401'* ]]; then
-  pass 'refused: the response is printed'
+expect_out 'refused: reported' 1 'PVOutput upload: HTTP 401: Bad request 400: Invalid API Key'
+
+# 9. A missing variable stops it before anything is sent
+run missing-variable PVOUTPUT_API_KEY=
+expect_out 'missing variable: named' 1 'PVOUTPUT_API_KEY'
+if [[ $(calls) == 0 ]]; then pass 'missing variable: nothing sent'; else fail "missing variable: $(calls) calls"; fi
+
+# 10. Redback refusing the credentials stops it, with Redback's answer
+run bad-credentials STUB_TOKEN_BODY='{"error":"invalid_client"}' STUB_TOKEN_CODE=401
+expect_out 'bad credentials: reported' 1 'Redback token: HTTP 401: {"error":"invalid_client"}'
+if [[ $(calls) == 1 ]]; then pass 'bad credentials: no more calls'; else fail "bad credentials: $(calls) calls"; fi
+
+# 11. An answer without a token stops it, rather than going on with "Bearer null"
+run no-token STUB_TOKEN_BODY='{}'
+expect_out 'no token: reported' 1 'no access_token'
+if [[ $(calls) == 1 ]]; then pass 'no token: no more calls'; else fail "no token: $(calls) calls"; fi
+
+# 12. curl failing (28: timed out) is reported
+run curl-fails STUB_DYNAMIC_EXIT=28
+expect_out 'curl fails: reported' 1 'Redback data: curl failed (exit 28)'
+expect_no_upload 'curl fails'
+
+# 13. Data without the power reading is reported
+run no-power STUB_DYNAMIC_BODY='{"Data":{"TimestampUtc":"2026-12-14T01:00:00Z"}}'
+expect_out 'no power: reported' 1 'no Data.PvPowerInstantaneouskW'
+expect_no_upload 'no power'
+
+# 14. The date and time are local to TZ, here across midnight UTC
+run time-zone TZ=Australia/Brisbane STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00Z)"
+expect_line 'time zone: date' "$(call_to 'pvoutput.org')" 'd=20261214'
+expect_line 'time zone: time' "$(call_to 'pvoutput.org')" 't=06:00'
+
+# 15. A timestamp without a zone is still read as UTC
+run no-zone TZ=Australia/Brisbane STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00)"
+expect_line 'no zone: read as UTC' "$(call_to 'pvoutput.org')" 't=06:00'
+
+# 16. More than one site, without RB_SITE_ID: stop rather than upload them all to one system
+run two-sites STUB_SITES_BODY='{"Data":["site-1","site-2"]}'
+expect_out 'two sites: names them' 1 '2 sites (site-1 site-2)'
+expect_no_upload 'two sites'
+
+# 17. RB_SITE_ID picks the site, without listing them
+run site-id RB_SITE_ID=site-2 STUB_SITES_BODY='{"Data":["site-1","site-2"]}'
+if [[ -n $(call_to 'site-2/Dynamic') && -z $(call_to 'EnergyData?') ]]; then
+  pass 'site ID: that site, no listing'
 else
-  fail "refused: printed '$out'"
+  fail 'site ID: wrong calls'
 fi
+expect_line 'site ID: uploaded' "$(call_to 'pvoutput.org')" 'v2=1500'
+
+# 18. A site ID from the API that isn't one is refused, not put in the URL
+run bad-site-id STUB_SITES_BODY='{"Data":["../x"]}'
+expect_out 'bad site ID from Redback: refused' 1 "'../x' isn't a site ID"
+run null-site-id STUB_SITES_BODY='{"Data":[null]}'
+expect_out 'null site ID from Redback: refused' 1 'no Data list of site IDs'
+if [[ -z $(call_to 'Dynamic') ]]; then pass 'null site ID: no data call'; else fail 'null site ID: data call'; fi
+
+# 19. A bad RB_SITE_ID, or a line break in a variable, stops it before anything is sent
+run bad-rb-site-id RB_SITE_ID='a/b'
+expect_out 'bad RB_SITE_ID: refused' 1 "RB_SITE_ID 'a/b' isn't a site ID"
+run line-break PVOUTPUT_SYSTEM_ID=$'123\nheader = "X: y"'
+expect_out 'line break: refused' 1 'PVOUTPUT_SYSTEM_ID contains a line break'
+if [[ $(calls) == 0 ]]; then pass 'line break: nothing sent'; else fail "line break: $(calls) calls"; fi
+
+# 20. curl failing on the token (6: couldn't resolve the host) is reported
+run token-curl-fails STUB_TOKEN_EXIT=6
+expect_out 'token curl fails: reported' 1 'Redback token: curl failed (exit 6)'
+
+# 21. Without GNU date it stops and says how to get it (a gdate that isn't GNU's comes first on PATH)
+mkdir "$work/nodate"
+printf '#!/bin/sh\necho "date: illegal option -- d" >&2\nexit 1\n' >"$work/nodate/gdate"
+chmod +x "$work/nodate/gdate"
+run no-gnu-date PATH="$work/nodate:$work/bin:$PATH"
+expect_out 'no GNU date: reported' 1 'needs GNU date'
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo 'all passed'
