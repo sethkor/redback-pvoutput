@@ -14,13 +14,14 @@ Fetches data from [Redback Technologies](https://redbacktech.com/) for your inve
 
 ## Setup
 
-Download `redback-pvoutput.sh` from the [latest release](https://github.com/sethkor/redback-pvoutput/releases/latest)
+Download `redback-pvoutput.sh` and `redback-pvoutput.env.example` from the [latest release](https://github.com/sethkor/redback-pvoutput/releases/latest)
 (check it against the release's `SHA256SUMS` with `sha256sum -c SHA256SUMS --ignore-missing`, or
 `shasum -a 256 -c` on macOS) and make it executable (`chmod +x redback-pvoutput.sh`), or clone the repo. Each release's script also carries a signed build provenance
 attestation, which `gh attestation verify redback-pvoutput.sh -R sethkor/redback-pvoutput` checks.
 
 You'll need the following variables set. Since cron doesn't read your shell's startup files, keep them in a file
-only you can read, such as `~/.redback-pvoutput.env` (`chmod 600 ~/.redback-pvoutput.env`):
+only you can read: copy [redback-pvoutput.env.example](redback-pvoutput.env.example) to `~/.redback-pvoutput.env`,
+`chmod 600` it and fill it in:
 
 ```
 # Redback API Credentials
@@ -60,7 +61,7 @@ It only needs to run once every 5 minutes, so cron suits it (`crontab -e`):
 
 PVOutput takes the system's local date and time, and the script converts Redback's UTC time with the machine's
 time zone. If the machine isn't in the same time zone as your solar system, add the system's to the env file,
-e.g. `export TZ=Australia/Brisbane`.
+e.g. `export TZ=Australia/Brisbane` (the example file has the line).
 
 Errors go to stderr with exit status 1, so cron mails them to you, or add `>>"$HOME/redback-pvoutput.log" 2>&1` to
 the line to keep a log. Nothing is printed when it works, or when there's no generation to upload (at night).
