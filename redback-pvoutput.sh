@@ -2,7 +2,11 @@
 # Reads a Redback site's current PV generation and uploads it to PVOutput. Run it every 5 minutes from cron.
 # Needs RB_CLIENT_ID, RB_CLIENT_SECRET, PVOUTPUT_API_KEY and PVOUTPUT_SYSTEM_ID; RB_SITE_ID picks the site when
 # the Redback account has more than one. Errors go to stderr and the exit status is 1, so cron reports them.
+# --dry-run: reads Redback and prints what it would upload, without sending anything to PVOutput (the PVOutput
+# variables aren't needed then).
 set -o pipefail
+
+DRY_RUN=0
 
 RB_API='https://api.redbacktech.com/Api/v2'
 PVOUTPUT_URL='https://pvoutput.org/service/r2/addstatus.jsp'
@@ -18,8 +22,9 @@ die() {
 
 # Checks the variables and tools before anything is sent; sets DATE to a GNU date
 preflight() {
-  local var tool
-  for var in RB_CLIENT_ID RB_CLIENT_SECRET PVOUTPUT_API_KEY PVOUTPUT_SYSTEM_ID; do
+  local var tool vars=(RB_CLIENT_ID RB_CLIENT_SECRET)
+  ((DRY_RUN)) || vars+=(PVOUTPUT_API_KEY PVOUTPUT_SYSTEM_ID)
+  for var in "${vars[@]}"; do
     [[ -n ${!var} ]] || die "$var isn't set (see the README's Setup)"
     # A line break would end the header it's sent in
     [[ ${!var} != *[$'\n\r']* ]] || die "$var contains a line break"
@@ -135,6 +140,15 @@ upload_to_pvoutput() {
     return 1
   fi
 
+  if ((DRY_RUN)); then
+    echo "dry run: Redback time $utc_timestamp, generation ${power} W"
+    if ((power > 0)); then
+      echo "dry run: would upload d=$local_date t=$local_time v2=$power (time zone: ${TZ:-the machine default})"
+    else
+      echo 'dry run: no generation, so nothing would be uploaded'
+    fi
+    return 0
+  fi
   ((power > 0)) || return 0
   request 'PVOutput upload' \
     "$(header "X-Pvoutput-Apikey: $PVOUTPUT_API_KEY"; header "X-Pvoutput-SystemId: $PVOUTPUT_SYSTEM_ID")" \
@@ -143,9 +157,16 @@ upload_to_pvoutput() {
 
 main() {
   local token site_id
+  case ${1:-} in
+    '') ;;
+    --dry-run) DRY_RUN=1 ;;
+    -h | --help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) die "unknown option '$1' (--dry-run, --help)" ;;
+  esac
   preflight
   token=$(get_bearer_token) || exit 1
   site_id=$(get_site_id "$token") || exit 1
+  ((DRY_RUN)) && echo "dry run: Redback token OK, site $site_id"
   request 'Redback data' "$(header "Authorization: Bearer $token")" "$RB_API/EnergyData/$site_id/Dynamic" ||
     exit 1
   upload_to_pvoutput "$BODY" || exit 1

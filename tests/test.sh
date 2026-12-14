@@ -55,18 +55,21 @@ dynamic() { # dynamic <kW> [UTC time]: a Dynamic response, at 2026-12-14 01:00 U
   printf '{"Data":{"TimestampUtc":"%s","PvPowerInstantaneouskW":%s}}' "${2:-2026-12-14T01:00:00Z}" "$1"
 }
 
-# run <name> [VAR=value]...: runs the script with defaults overridden; sets $log, $out and $status
+# run <name> [VAR=value]...: runs the script with defaults overridden (SCRIPT_ARGS: its options); sets $log, $out
+# and $status
 run() {
   local name=$1; shift
   log="$work/$name"
   mkdir "$log"
   status=0
+  # SCRIPT_ARGS expands in that sh, unquoted, so an empty one passes nothing
+  # shellcheck disable=SC2016
   out=$(env PATH="$work/bin:$PATH" TZ=UTC STUB_LOG="$log" \
     RB_CLIENT_ID=stub-client-id RB_CLIENT_SECRET=stub-client-secret \
     PVOUTPUT_API_KEY=pv-key PVOUTPUT_SYSTEM_ID=12345 RB_SITE_ID= \
     STUB_TOKEN_BODY='{"access_token":"stub-token"}' STUB_SITES_BODY='{"Data":["site-1"]}' \
     STUB_DYNAMIC_BODY="$(dynamic 1.5)" STUB_PV_BODY='OK 200: Added Status' STUB_PV_CODE=200 \
-    "$@" "${TEST_BASH:-bash}" "$script" 2>&1) || status=$?
+    SCRIPT_ARGS= "$@" sh -c 'exec "$0" "$1" $SCRIPT_ARGS' "${TEST_BASH:-bash}" "$script" 2>&1) || status=$?
 }
 
 # call_to <pattern>: the first call whose arguments match; call_headers <call>: its headers file
@@ -214,6 +217,19 @@ printf '#!/bin/sh\necho "date: illegal option -- d" >&2\nexit 1\n' >"$work/nodat
 chmod +x "$work/nodate/gdate"
 run no-gnu-date PATH="$work/nodate:$work/bin:$PATH"
 expect_out 'no GNU date: reported' 1 'needs GNU date'
+
+# 22. --dry-run reads Redback, prints the upload and sends nothing to PVOutput, which needs no variables then
+run dry-run PVOUTPUT_API_KEY= PVOUTPUT_SYSTEM_ID= SCRIPT_ARGS=--dry-run
+expect_out 'dry run: prints the upload' 0 'would upload d=20261214 t=01:00 v2=1500'
+expect_out 'dry run: names the site' 0 'site site-1'
+expect_no_upload 'dry run'
+run dry-run-zero SCRIPT_ARGS=--dry-run STUB_DYNAMIC_BODY="$(dynamic 0)"
+expect_out 'dry run, no generation: says so' 0 'nothing would be uploaded'
+
+# 23. An unknown option is refused before anything is sent
+run bad-option SCRIPT_ARGS=--bogus
+expect_out 'unknown option: refused' 1 "unknown option '--bogus'"
+if [[ $(calls) == 0 ]]; then pass 'unknown option: nothing sent'; else fail "unknown option: $(calls) calls"; fi
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo 'all passed'

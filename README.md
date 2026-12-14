@@ -45,6 +45,13 @@ give each site its own PVOutput system and its own cron line, with `RB_SITE_ID` 
 
 ## Running it
 
+Try it once by hand first. `--dry-run` reads Redback and prints what it would upload without sending anything to
+PVOutput, so only the two Redback variables are needed for it:
+
+```
+. ~/.redback-pvoutput.env && ./redback-pvoutput.sh --dry-run
+```
+
 It only needs to run once every 5 minutes, so cron suits it (`crontab -e`):
 
 ```
