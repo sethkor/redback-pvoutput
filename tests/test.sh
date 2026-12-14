@@ -171,13 +171,13 @@ expect_out 'no power: reported' 1 'no Data.PvPowerInstantaneouskW'
 expect_no_upload 'no power'
 
 # 14. The date and time are local to TZ, here across midnight UTC
-run time-zone TZ=Australia/Brisbane STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00Z)"
+run time-zone TZ=Australia/Perth STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00Z)"
 expect_line 'time zone: date' "$(call_to 'pvoutput.org')" 'd=20261214'
-expect_line 'time zone: time' "$(call_to 'pvoutput.org')" 't=06:00'
+expect_line 'time zone: time' "$(call_to 'pvoutput.org')" 't=04:00'
 
 # 15. A timestamp without a zone is still read as UTC
-run no-zone TZ=Australia/Brisbane STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00)"
-expect_line 'no zone: read as UTC' "$(call_to 'pvoutput.org')" 't=06:00'
+run no-zone TZ=Australia/Perth STUB_DYNAMIC_BODY="$(dynamic 1.5 2026-12-13T20:00:00)"
+expect_line 'no zone: read as UTC' "$(call_to 'pvoutput.org')" 't=04:00'
 
 # 16. More than one site, without RB_SITE_ID: stop rather than upload them all to one system
 run two-sites STUB_SITES_BODY='{"Data":["site-1","site-2"]}'
