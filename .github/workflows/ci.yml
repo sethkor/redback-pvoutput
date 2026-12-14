@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   shellcheck:
@@ -41,5 +41,9 @@ jobs:
       - name: GNU date on macOS
         if: runner.os == 'macOS'
         run: command -v gdate || brew install coreutils
+      - name: Tools the script needs
+        run: |
+          for t in bash curl jq bc base64; do command -v "$t" || { echo "::error::$t is missing"; exit 1; }; done
+          if [ "$RUNNER_OS" = macOS ]; then command -v gdate; fi
       - name: Tests (stub curl, no network)
         run: tests/test.sh
