@@ -6,7 +6,7 @@ RB_PAGE_SIZE=100
 # Function to get bearer token
 get_bearer_token() {
   RB_RESPONSE=$(curl -s 'https://api.redbacktech.com/Api/v2/Auth/token' \
-    -H 'Authorization: Basic '"$(echo -n $RB_CLIENT_ID:$RB_CLIENT_SECRET | base64)" \
+    -H 'Authorization: Basic '"$(printf '%s' "$RB_CLIENT_ID:$RB_CLIENT_SECRET" | base64 | tr -d '\n')" \
     -H 'Content-Type: application/x-www-form-urlencoded' \
     --data-raw 'grant_type=client_credentials' \
     --compressed)
