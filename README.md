@@ -17,7 +17,9 @@ Fetches data from [Redback Technologies](https://redbacktech.com/) for your inve
 Download `redback-pvoutput.sh` and `redback-pvoutput.env.example` from the [latest release](https://github.com/sethkor/redback-pvoutput/releases/latest)
 (check it against the release's `SHA256SUMS` with `sha256sum -c SHA256SUMS --ignore-missing`, or
 `shasum -a 256 -c` on macOS) and make it executable (`chmod +x redback-pvoutput.sh`), or clone the repo. Each release's script also carries a signed build provenance
-attestation, which `gh attestation verify redback-pvoutput.sh -R sethkor/redback-pvoutput` checks.
+attestation, which `gh attestation verify redback-pvoutput.sh -R sethkor/redback-pvoutput` checks; from the release after v0.1.0 its
+Sigstore bundle is attached too (`redback-pvoutput.sh.sigstore.json`), for
+`gh attestation verify redback-pvoutput.sh --bundle redback-pvoutput.sh.sigstore.json -R sethkor/redback-pvoutput`.
 
 You'll need the following variables set. Since cron doesn't read your shell's startup files, keep them in a file
 only you can read: copy [redback-pvoutput.env.example](redback-pvoutput.env.example) to `~/.redback-pvoutput.env`,
@@ -72,6 +74,10 @@ On macOS cron's `PATH` won't find Homebrew's tools; [crontab.sh](crontab.sh) is 
 ## What it uploads
 PV generation (power, in watts) only. Consumption isn't uploaded yet.
 
+## Tested with
+A Redback ST10000 inverter. If you run it with other Redback hardware, an issue saying whether it worked helps
+others.
+
 ## AI assistance
 AI tools have helped write this repo, the script and its tests included. Every change is reviewed and tested
 before it's merged.
@@ -82,3 +88,6 @@ Yes I do: [open an issue](https://github.com/sethkor/redback-pvoutput/issues/new
 
 ## Does this work with Home Assistant?
 No not yet. You can find a good HASS HACS integration here, but it doesn't send to PVOutput: https://github.com/juicejuice/homeassistant_redback
+
+## Sponsoring
+If it's useful to you, you can [sponsor me on GitHub](https://github.com/sponsors/sethkor). Thank you.
