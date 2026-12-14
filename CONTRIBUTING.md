@@ -12,7 +12,7 @@ Use the [bug report form](https://github.com/sethkor/redback-pvoutput/issues/new
 ## Making a change
 
 1. Fork the repo and branch from `main`.
-2. Keep to plain bash plus the tools the script already uses (`curl`, `jq`, `bc`, `base64`, GNU `date`); it has
+2. Keep to plain bash plus the tools the script already uses (`curl`, `jq`, `base64`, GNU `date`); it has
    to run on Linux and on macOS (with `gdate` from Homebrew's `coreutils`).
 3. Run the checks CI runs:
 

@@ -43,7 +43,10 @@ jobs:
         run: command -v gdate || brew install coreutils
       - name: Tools the script needs
         run: |
-          for t in bash curl jq bc base64; do command -v "$t" || { echo "::error::$t is missing"; exit 1; }; done
+          for t in bash curl jq base64; do command -v "$t" || { echo "::error::$t is missing"; exit 1; }; done
           if [ "$RUNNER_OS" = macOS ]; then command -v gdate; fi
       - name: Tests (stub curl, no network)
         run: tests/test.sh
+      - name: Tests under macOS's own bash 3.2, which runs the script from cron
+        if: runner.os == 'macOS'
+        run: TEST_BASH=/bin/bash /bin/bash tests/test.sh

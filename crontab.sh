@@ -1,8 +1,10 @@
 #!/bin/bash
-# test crontab.sh to run on my mac, you may need a different one but give it a go
-# Load the shell environment
+# The cron wrapper I use on macOS, where cron's PATH doesn't reach Homebrew's gdate and jq.
+# crontab -e:  */5 * * * * /path/to/crontab.sh
+# It reads the variables from ~/.redback-pvoutput.env (README, Setup), or the file REDBACK_PVOUTPUT_ENV names.
+PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
+env_file=${REDBACK_PVOUTPUT_ENV:-$HOME/.redback-pvoutput.env}
 # shellcheck source=/dev/null
-source ~/.zshrc
-PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Library/Apple/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin
-# Execute your desired command or script
-"$(dirname "$0")/redback-pvoutput.sh"
+. "$env_file" || { echo "crontab.sh: can't read $env_file" >&2; exit 1; }
+# bash, not the script itself: a script downloaded from a release isn't executable
+exec bash "$(dirname "$0")/redback-pvoutput.sh"
