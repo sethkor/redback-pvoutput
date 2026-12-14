@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   checks:
-    uses: ./.github/workflows/ci.yml
+    # $/: the self-repository form, which can't load a file changed at runtime (zizmor self-repository)
+    uses: $/.github/workflows/ci.yml
 
   release:
     needs: checks
