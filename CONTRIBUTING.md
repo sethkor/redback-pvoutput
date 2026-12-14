@@ -30,8 +30,9 @@ Use the [bug report form](https://github.com/sethkor/redback-pvoutput/issues/new
 
 ## Releases
 
-Only the maintainer releases: from main, with Actions → Release → Run workflow and a version such as `v0.2.0`, or by
-pushing that tag on main. Released tags can't be moved or deleted.
+Only the maintainer releases: from main, with Actions → Release → Run workflow and a version such as `v0.2.0`. A pushed
+tag doesn't release anything, so every release's provenance verifies against `main` (README, Setup). Released tags
+can't be moved or deleted.
 
 By contributing you agree that your work is licensed under the repository's [GPL-3.0 license](LICENSE), and to follow
 the [code of conduct](CODE_OF_CONDUCT.md).
