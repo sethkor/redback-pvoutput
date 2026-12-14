@@ -23,7 +23,10 @@ Use the [bug report form](https://github.com/sethkor/redback-pvoutput/issues/new
 
    `tests/test.sh` runs the script against a stub `curl`, so it needs no network and no credentials. Add a test
    there for any behaviour you change or bug you fix.
-4. Open a pull request describing what changed and why. CI runs ShellCheck and the tests on Ubuntu and macOS.
+   Changing a workflow under `.github/workflows/`? Lint it with [zizmor](https://docs.zizmor.sh/) too
+   (`zizmor .github/workflows`).
+4. Open a pull request describing what changed and why. CI runs ShellCheck and the tests on Ubuntu and macOS, and
+   zizmor on the workflows.
 
 By contributing you agree that your work is licensed under the repository's [GPL-3.0 license](LICENSE), and to follow
 the [code of conduct](CODE_OF_CONDUCT.md).
