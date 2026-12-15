@@ -73,13 +73,26 @@ time zone. If the machine isn't in the same time zone as your solar system, add 
 e.g. `export TZ=Australia/Perth` (the example file has the line).
 
 Errors go to stderr with exit status 1, so cron mails them to you, or add `>>"$HOME/redback-pvoutput.log" 2>&1` to
-the line to keep a log. Nothing is printed when it works, or when there's no generation to upload (at night).
+the line to keep a log. Nothing is printed when it works, or when there's nothing to upload.
 
 On macOS cron's `PATH` won't find Homebrew's tools; [crontab.sh](crontab.sh) is the wrapper I use there: it sets
 `PATH`, reads `~/.redback-pvoutput.env` and runs the script (`*/5 * * * * /path/to/crontab.sh`).
 
 ## What it uploads
-PV generation (power, in watts) only. Consumption isn't uploaded yet.
+Every reading Redback's data has, from its `EnergyData/<site>/Dynamic` answer:
+
+| PVOutput | What | From |
+|---|---|---|
+| `v2` | Generation power (W) | `PvPowerInstantaneouskW` |
+| `v1` | Generation energy (lifetime Wh, `c1`) | `PvAllTimeEnergykWh` |
+| `v3` | Consumption energy (lifetime Wh, `c1`) | `LoadAllTimeEnergykWh` |
+| `v4` | Consumption power (W) | generation + grid import - grid export + battery discharge, over all phases |
+| `v5` | Temperature (C) | `InverterTemperatureC`: the inverter's, not the weather's |
+| `v6` | Voltage (V) | the average of the phases' `VoltageInstantaneousV` |
+
+`c1` tells PVOutput which energy values are lifetime totals (1: both, 2: generation, 3: consumption), so it works
+out each day's energy from them. Generation power is required; a reading that's missing or isn't a number is
+left out. With consumption readings it uploads at night too, with `v2=0`.
 
 ## Tested with
 A Redback ST10000 inverter. If you run it with other Redback hardware, an issue saying whether it worked helps
