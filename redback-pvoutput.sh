@@ -1,5 +1,6 @@
 #!/bin/bash
-# Reads a Redback site's current PV generation and uploads it to PVOutput. Run it every 5 minutes from cron.
+# Reads a Redback site's current generation, consumption, inverter temperature and grid voltage and uploads them
+# to PVOutput. Run it every 5 minutes from cron.
 # Needs RB_CLIENT_ID, RB_CLIENT_SECRET, PVOUTPUT_API_KEY and PVOUTPUT_SYSTEM_ID; RB_SITE_ID picks the site when
 # the Redback account has more than one. Errors go to stderr and the exit status is 1, so cron reports them.
 # --dry-run: reads Redback and prints what it would upload, without sending anything to PVOutput (the PVOutput
@@ -114,9 +115,41 @@ get_site_id() {
   printf '%s' "$sites"
 }
 
-# upload_to_pvoutput <dynamic data>: uploads the generation in it, when there is any
+# extra_readings <dynamic data>: prints PVOutput's other fields, one name=value a line, for each reading the data
+# has: lifetime generation and consumption energy (v1, v3, Wh, with c1 saying which are lifetime), consumption power
+# (v4, W: generation + import - export + battery discharge), inverter temperature (v5, C) and the average phase
+# voltage (v6, V). A reading that's missing or isn't a number is left out, not an error: the inverter or the API
+# may not have it.
+extra_readings() {
+  jq -r '
+    def num: if type == "number" then . else empty end;
+    def wh: num | . * 1000 | round;
+    def tenths: (. * 10 | round + 0) as $t
+      | if $t < 0 then "-" + (-. | tenths) else "\($t / 10 | floor).\($t % 10)" end;
+    .Data as $d
+    | ($d.Phases | if type == "array" then . else [] end) as $phases
+    | [($d.PvAllTimeEnergykWh | wh | "v1=\(.)"), ($d.LoadAllTimeEnergykWh | wh | "v3=\(.)")] as $energy
+    | $energy[],
+      (if ($energy | length) == 2 then "c1=1" elif ($energy[0] // "" | startswith("v1=")) then "c1=2"
+       elif ($energy | length) == 1 then "c1=3" else empty end),
+      (if ($phases | length) > 0 and ($d.PvPowerInstantaneouskW | type) == "number"
+          and all($phases[]; (.ActiveImportedPowerInstantaneouskW | type) == "number"
+            and (.ActiveExportedPowerInstantaneouskW | type) == "number")
+       then ($d.PvPowerInstantaneouskW + ([$phases[].ActiveImportedPowerInstantaneouskW] | add)
+         - ([$phases[].ActiveExportedPowerInstantaneouskW] | add)
+         + (($d.BatteryPowerNegativeIsChargingkW | num) // 0)) * 1000 | round
+         | if . < 0 then 0 else . end | "v4=\(.)"
+       else empty end),
+      ($d.InverterTemperatureC | num | "v5=\(tenths)"),
+      ([$phases[] | objects | .VoltageInstantaneousV | num]
+       | if length > 0 then add / length | "v6=\(tenths)" else empty end)' <<<"$1" 2>/dev/null
+}
+
+# upload_to_pvoutput <dynamic data>: uploads the readings in it. Nothing is uploaded when there's no generation and
+# no other reading.
 upload_to_pvoutput() {
-  local utc_timestamp local_datetime local_date local_time power
+  local utc_timestamp local_datetime local_date local_time power extras field
+  local -a fields
   utc_timestamp=$(jq -r '.Data.TimestampUtc // empty' <<<"$1" 2>/dev/null)
   if [[ -z $utc_timestamp ]]; then
     echo "redback-pvoutput: Redback data: no Data.TimestampUtc" >&2
@@ -139,20 +172,28 @@ upload_to_pvoutput() {
     echo "redback-pvoutput: Redback data: no Data.PvPowerInstantaneouskW" >&2
     return 1
   fi
+  extras=$(extra_readings "$1")
+
+  fields=("d=$local_date" "t=$local_time" "v2=$power")
+  while IFS= read -r field; do
+    [[ -n $field ]] && fields+=("$field")
+  done <<<"$extras"
 
   if ((DRY_RUN)); then
     echo "dry run: Redback time $utc_timestamp, generation ${power} W"
-    if ((power > 0)); then
-      echo "dry run: would upload d=$local_date t=$local_time v2=$power (time zone: ${TZ:-the machine default})"
+    if ((power > 0)) || [[ -n $extras ]]; then
+      echo "dry run: would upload ${fields[*]} (time zone: ${TZ:-the machine default})"
     else
-      echo 'dry run: no generation, so nothing would be uploaded'
+      echo 'dry run: no readings, so nothing would be uploaded'
     fi
     return 0
   fi
-  ((power > 0)) || return 0
+  ((power > 0)) || [[ -n $extras ]] || return 0
+  local -a args=()
+  for field in "${fields[@]}"; do args+=(-d "$field"); done
   request 'PVOutput upload' \
     "$(header "X-Pvoutput-Apikey: $PVOUTPUT_API_KEY"; header "X-Pvoutput-SystemId: $PVOUTPUT_SYSTEM_ID")" \
-    "$PVOUTPUT_URL" -d "d=$local_date" -d "t=$local_time" -d "v2=$power"
+    "$PVOUTPUT_URL" "${args[@]}"
 }
 
 main() {
@@ -160,7 +201,7 @@ main() {
   case ${1:-} in
     '') ;;
     --dry-run) DRY_RUN=1 ;;
-    -h | --help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option '$1' (--dry-run, --help)" ;;
   esac
   preflight

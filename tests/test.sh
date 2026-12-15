@@ -231,5 +231,40 @@ run bad-option SCRIPT_ARGS=--bogus
 expect_out 'unknown option: refused' 1 "unknown option '--bogus'"
 if [[ $(calls) == 0 ]]; then pass 'unknown option: nothing sent'; else fail "unknown option: $(calls) calls"; fi
 
+# 24. The other readings go up too: lifetime energy (Wh, c1=1), consumption power (generation + import - export +
+# battery discharge), inverter temperature and the average phase voltage
+full='{"Data":{"TimestampUtc":"2026-12-14T01:00:00Z","PvPowerInstantaneouskW":2.5,"PvAllTimeEnergykWh":12345.6,
+"LoadAllTimeEnergykWh":2000.25,"InverterTemperatureC":45.95,"BatteryPowerNegativeIsChargingkW":-1.0,"Phases":[
+{"VoltageInstantaneousV":233.1,"ActiveImportedPowerInstantaneouskW":0,"ActiveExportedPowerInstantaneouskW":0.3},
+{"VoltageInstantaneousV":235.3,"ActiveImportedPowerInstantaneouskW":0.1,"ActiveExportedPowerInstantaneouskW":0.2},
+{"VoltageInstantaneousV":236.1,"ActiveImportedPowerInstantaneouskW":0,"ActiveExportedPowerInstantaneouskW":0.1}]}}'
+run all-readings STUB_DYNAMIC_BODY="$full"
+pv=$(call_to 'pvoutput.org')
+for line in v2=2500 v1=12345600 v3=2000250 c1=1 v4=1000 v5=46.0 v6=234.8; do
+  expect_line "all readings: $line" "$pv" "$line"
+done
+
+# 25. At night, with no generation, consumption still goes up, with v2=0
+night='{"Data":{"TimestampUtc":"2026-12-14T12:00:00Z","PvPowerInstantaneouskW":0,"LoadAllTimeEnergykWh":5,
+"BatteryPowerNegativeIsChargingkW":0.8,"Phases":[{"ActiveImportedPowerInstantaneouskW":0.2,
+"ActiveExportedPowerInstantaneouskW":0}]}}'
+run night STUB_DYNAMIC_BODY="$night"
+pv=$(call_to 'pvoutput.org')
+for line in v2=0 v3=5000 c1=3 v4=1000; do expect_line "night: $line" "$pv" "$line"; done
+
+# 26. A reading that isn't a number is left out, and the rest still go up; a negative temperature keeps its sign
+odd='{"Data":{"TimestampUtc":"2026-12-14T01:00:00Z","PvPowerInstantaneouskW":1.5,"PvAllTimeEnergykWh":"x",
+"InverterTemperatureC":-3.26,"Phases":[{"VoltageInstantaneousV":null,"ActiveImportedPowerInstantaneouskW":0}]}}'
+run odd-readings STUB_DYNAMIC_BODY="$odd"
+pv=$(call_to 'pvoutput.org')
+expect_line 'odd readings: power still uploaded' "$pv" 'v2=1500'
+expect_line 'odd readings: negative temperature' "$pv" 'v5=-3.3'
+if [[ -n $pv ]] && ! grep -qE '^(v1|v3|v4|v6|c1)=' "$pv"; then pass 'odd readings: the bad ones left out'
+else fail 'odd readings: a bad reading was sent'; fi
+
+# 27. --dry-run shows the other readings too
+run dry-run-all SCRIPT_ARGS=--dry-run STUB_DYNAMIC_BODY="$full"
+expect_out 'dry run: other readings' 0 'v2=2500 v1=12345600 v3=2000250 c1=1 v4=1000 v5=46.0 v6=234.8'
+
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo 'all passed'
