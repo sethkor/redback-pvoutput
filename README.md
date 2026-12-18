@@ -110,4 +110,4 @@ Yes I do: [open an issue](https://github.com/sethkor/redback-pvoutput/issues/new
 No not yet. You can find a good HASS HACS integration here, but it doesn't send to PVOutput: https://github.com/juicejuice/homeassistant_redback
 
 ## Sponsoring
-If it's useful to you, you can [sponsor me on GitHub](https://github.com/sponsors/sethkor). Thank you.
+If it's useful to you, you can [sponsor me on GitHub](https://github.com/sponsors/sethkor). Thank you. Sponsoring buys no priority or support.
