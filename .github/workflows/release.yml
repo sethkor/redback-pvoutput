@@ -3,10 +3,13 @@ name: Release
 # Releases only by the repository owner, only from main: Actions → Release → Run workflow on main, with a version
 # such as v0.2.0, tags main's head (works from the GitHub mobile app too). Not on a pushed tag: the README's verify
 # pins --source-ref refs/heads/main, which a tag-push release's provenance (refs/tags/…) wouldn't match.
-# The checks run again, then a release is made with generated notes, the script, the example env file, their
+# The checks run again, the tag job tags that commit, then a release is made with generated notes, the script, the example env file, their
 # SHA-256 checksums and a signed build provenance attestation, both in GitHub's attestation store
 # (README, Setup: verified pinned to this workflow and main) and attached to the release as its
 # Sigstore bundle, redback-pvoutput.sh.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for that file).
+#
+# Needs RELEASE_TAG_KEY, the private half of a deploy key with write access here, as a secret of the `release`
+# environment, which only main may deploy to, so no workflow on any other branch can read it (CONTRIBUTING.md, Releases).
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +20,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   version:
@@ -44,6 +51,10 @@ jobs:
           tag=$VERSION
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then fail "$tag already exists"; fi
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$tag' isn't a version like v1.2.3"
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -n "$last" ] && [ "$(printf '%s\n%s\n' "$last" "$tag" | sort -V | tail -1)" != "$tag" ]; then
+            fail "$tag isn't above the last tag, $last"
+          fi
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
 
   checks:
@@ -51,18 +62,66 @@ jobs:
     # $/: the self-repository form, which can't load a file changed at runtime (zizmor self-repository)
     uses: $/.github/workflows/ci.yml
 
-  release:
+  # The tag, made with a deploy key: the "release tags: creation" ruleset lets only administrators and deploy keys make
+  # one, and GitHub Actions' own token can't be let past it in a personal account's repository. A job of its own, with
+  # no action and no checkout, so nothing else is on the machine that holds the key.
+  tag:
     needs: [version, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: release
+    permissions: {}
+    steps:
+      - name: Tag the commit the checks ran on
+        env:
+          GH_TOKEN: ${{ github.token }} # only to read GitHub's host keys
+          KEY: ${{ secrets.RELEASE_TAG_KEY }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
+          # GitHub's own host keys, over HTTPS, so ssh can't be sent to another host.
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >"$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git init -q "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          git fetch -q --depth=1 "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$TAG"
+
+  release:
+    needs: [version, checks, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: write
+      contents: write # create the release
       id-token: write # to sign the attestation
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the tags, for the next step
           persist-credentials: false
+      - name: The tag is this commit's, the highest, and has no release yet
+        # "Re-run failed jobs" skips the version job, so its owner and version checks are made again here.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          [ "$last" = "$TAG" ] || fail "$TAG isn't the highest version tag ($last is): release again with the next version"
+          [ "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA" ] || fail "$TAG isn't on $GITHUB_SHA"
+          # The list has drafts too, which reading one release by its tag leaves out.
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id") ||
+            fail "couldn't list the releases"
+          [ -z "$ids" ] || fail "$TAG already has a release or a draft: release again with the next version"
       - name: Checksum
         run: sha256sum redback-pvoutput.sh redback-pvoutput.env.example > SHA256SUMS
       - name: Build provenance
@@ -77,7 +136,6 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" redback-pvoutput.sh.sigstore.json
-          # Make the tag on the commit the checks ran on
           gh release create "$TAG" redback-pvoutput.sh redback-pvoutput.env.example SHA256SUMS \
             redback-pvoutput.sh.sigstore.json \
-            --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+            --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
