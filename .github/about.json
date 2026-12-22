@@ -1,0 +1,9 @@
+{
+  "description": "Fetches data from Redback Technologies for your inverter and pushes to PVOutput",
+  "homepage": "https://github.com/sethkor/redback-pvoutput/releases/latest",
+  "topics": [
+    "pvoutput",
+    "redback",
+    "redback-technologies"
+  ]
+}
