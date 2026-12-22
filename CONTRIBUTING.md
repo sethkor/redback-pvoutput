@@ -31,8 +31,23 @@ Use the [bug report form](https://github.com/sethkor/redback-pvoutput/issues/new
 ## Releases
 
 Only the maintainer releases: from main, with Actions → Release → Run workflow and a version such as `v0.2.0`. A pushed
-tag doesn't release anything, so every release's provenance verifies against `main` (README, Setup). Released tags
-can't be moved or deleted.
+tag doesn't release anything, so every release's provenance verifies against `main` (README, Setup). The
+version has to be above the last one.
+
+The tag is pushed with `RELEASE_TAG_KEY`, a secret of the `release` environment, which only `main` can deploy to: the
+private half of a deploy key with write access to this repository alone. Without it the release stops before tagging.
+Two rulesets cover every tag: `release tags` lets only administrators move or delete one, and `release tags: creation`
+lets only administrators and deploy keys make one. They're apart because a bypass covers its whole ruleset: in one, the
+key could move and delete tags too. Never add another deploy key with write access: the creation ruleset would let it
+make tags as well.
+
+A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, and no higher version has
+been tagged since, the owner's "Re-run failed jobs" (GitHub allows it for 30 days) goes on from there. Otherwise delete
+any draft and release again with the next version.
+
+Someone who had the key could push branches, workflows included, and so make tags and releases here, but not merge to
+`main`; such a release fails the provenance check in README, Setup. If it may have leaked, delete
+the deploy key, remove any branch, tag or release nobody meant to make, then make a new pair and replace the secret.
 
 By contributing you agree that your work is licensed under the repository's [GPL-3.0 license](LICENSE), and to follow
 the [code of conduct](CODE_OF_CONDUCT.md).
