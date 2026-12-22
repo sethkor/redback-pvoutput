@@ -42,10 +42,11 @@ key could move and delete tags too. Never add another deploy key with write acce
 make tags as well.
 
 A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, and no higher version has
-been tagged since, the owner's "Re-run failed jobs" goes on from there. Otherwise delete any draft and release again
-with the next version.
+been tagged since, the owner's "Re-run failed jobs" (GitHub allows it for 30 days) goes on from there. Otherwise delete
+any draft and release again with the next version.
 
-Someone who had the key could push branches and make tags here, but not merge to `main`. If it may have leaked, delete
+Someone who had the key could push branches, workflows included, and so make tags and releases here, but not merge to
+`main`; such a release fails the provenance check in README, Setup. If it may have leaked, delete
 the deploy key, remove any branch, tag or release nobody meant to make, then make a new pair and replace the secret.
 
 By contributing you agree that your work is licensed under the repository's [GPL-3.0 license](LICENSE), and to follow

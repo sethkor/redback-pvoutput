@@ -3,8 +3,8 @@ name: Release
 # Releases only by the repository owner, only from main: Actions → Release → Run workflow on main, with a version
 # such as v0.2.0, tags main's head (works from the GitHub mobile app too). Not on a pushed tag: the README's verify
 # pins --source-ref refs/heads/main, which a tag-push release's provenance (refs/tags/…) wouldn't match.
-# The checks run again, the tag job tags that commit, then a release is made with generated notes, the script, the example env file, their
-# SHA-256 checksums and a signed build provenance attestation, both in GitHub's attestation store
+# The checks run again, the tag job tags that commit, then a release is made with generated notes, the script, the
+# example env file, their SHA-256 checksums and a signed build provenance attestation, both in GitHub's attestation store
 # (README, Setup: verified pinned to this workflow and main) and attached to the release as its
 # Sigstore bundle, redback-pvoutput.sh.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for that file).
 #
@@ -73,20 +73,27 @@ jobs:
     permissions: {}
     steps:
       - name: Tag the commit the checks ran on
+        # "Re-run failed jobs" skips the version job, so its owner and highest version checks are made again here,
+        # before there's a tag. This commit's own tag passes: a re-run after tagging pushes nothing new.
         env:
           GH_TOKEN: ${{ github.token }} # only to read GitHub's host keys
           KEY: ${{ secrets.RELEASE_TAG_KEY }}
           TAG: ${{ needs.version.outputs.tag }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::error::the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
-            exit 1
-          fi
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          [ -n "$KEY" ] || fail "the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
           umask 077
           printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
           # GitHub's own host keys, over HTTPS, so ssh can't be sent to another host.
           gh api meta --jq '.ssh_keys[] | "github.com " + .' >"$RUNNER_TEMP/hosts"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          tags=$(git ls-remote --refs "git@github.com:$GITHUB_REPOSITORY.git" 'refs/tags/v*') || fail "couldn't list the tags"
+          last=$(printf '%s\n' "$tags" | sed 's|.*refs/tags/||' | sort -V | tail -1)
+          [ "$(printf '%s\n%s\n' "$last" "$TAG" | sort -V | tail -1)" = "$TAG" ] ||
+            fail "$TAG isn't above the last tag, $last: release again with the next version"
           git init -q "$RUNNER_TEMP/repo"
           cd "$RUNNER_TEMP/repo"
           git fetch -q --depth=1 "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
@@ -106,7 +113,7 @@ jobs:
           fetch-depth: 0 # the tags, for the next step
           persist-credentials: false
       - name: The tag is this commit's, the highest, and has no release yet
-        # "Re-run failed jobs" skips the version job, so its owner and version checks are made again here.
+        # "Re-run failed jobs" skips the version job, so its owner and version checks are made here too.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
