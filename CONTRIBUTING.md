@@ -30,6 +30,10 @@ Use the [bug report form](https://github.com/sethkor/redback-pvoutput/issues/new
 
 ## Releases
 
+Versions follow [semver](https://semver.org/): in 0.x a minor version may break something and a patch version never
+does; from 1.0 only a major version does. The version number is the breaking-change signal, so there is no separate
+notice in the release notes. What a user has to do about a breaking change goes in the README.
+
 Only the maintainer releases: from main, with Actions → Release → Run workflow and a version such as `v0.2.0`. A pushed
 tag doesn't release anything, so every release's provenance verifies against `main` (README, Setup). The
 version has to be above the last one.
